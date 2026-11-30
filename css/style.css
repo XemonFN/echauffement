@@ -246,3 +246,5 @@ text.lbl.miss{stroke:#4a0e12}
 .tile.apart .code{color:#b9c2ff}
 .tile.apart.tn{border-color:#6b2a2e;background:linear-gradient(180deg,#341719,#1f1314)}
 .tile.apart.tn .code{color:#ff9ca0}
+.tile.apart.ph{border-color:#2f5d5a;background:linear-gradient(180deg,#152b2a,#121c1c)}
+.tile.apart.ph .code{color:#8fe3da}
