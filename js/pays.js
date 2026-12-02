@@ -87,7 +87,7 @@ $("follow").onchange = () => Store.set("follow", $("follow").checked);
 function start(zone, subset) {
   $("setup").classList.add("hidden"); $("game").classList.remove("hidden"); $("results").classList.add("hidden");
   const all = zoneItems(zone);
-  const list = subset || (mode === "ouest" ? srsPick(OUEST_N, all, i => srsId(i, mode), () => "x") : all);
+  const list = subset || (mode === "ouest" ? srsPick(OUEST_N, all, i => srsId(i, mode), () => "x", true) : all);
   G = { zone, mode, list, all, found: new Set(), missed: new Set(), total: list.length, over: false, names: new Map(), t0: performance.now(), isSubset: !!subset };
   G.draw = mode === "ouest" ? all : list;
   G.duration = timeFor(list.length);

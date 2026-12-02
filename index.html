@@ -43,17 +43,18 @@
 <script>
 {
   const all = SRS.all(), t = dayNum();
-  const due = prefixes => Object.keys(all).filter(k => prefixes.some(p => k.startsWith(p)) && all[k].due <= t).length;
-  const last = k => { const h = Store.get(k + ":hist", []); return h.length ? h[h.length - 1].p : null; };
-  const defi = Store.get("defi:" + today(), null);
+  const due = prefixes => Object.keys(all).filter(k => prefixes.some(p => k.startsWith(p)) && SRS.isDue(k)).length;
+  const last = k => Rec.best(k);   // record depuis le début (tous modes)
+  const defi = Store.get("defi:" + today(), null), defiRec = Rec.best("defi");
   const focus = focusMinutes();
   const FLIGHTS = [
-    { code: "DEF 001", href: "defi.html", dest: "Défi du jour", long: "12 questions mélangées : civique, géopolitique, automatique, aviation, anglais, capitales. Le meilleur choix si tu ne sais pas quoi faire.", sub: "Un peu de tout, 12 questions", dur: "7 min", featured: true,
-      status: defi !== null ? [`Fait aujourd'hui, ${defi} %`, ""] : ["À faire aujourd'hui", "now"] },
+    { code: "DEF 001", href: "defi.html", dest: "Défi du jour", long: "13 questions mélangées : civique, géopolitique, culture politique, automatique, aviation, anglais, capitales. Le meilleur choix si tu ne sais pas quoi faire.", sub: "Un peu de tout, 13 questions", dur: "7 min", featured: true,
+      status: defi !== null ? [`Fait aujourd'hui, ${defi} %${defiRec !== null ? ` · record ${defiRec} %` : ""}`, ""] : [`À faire aujourd'hui${defiRec !== null ? ` · record ${defiRec} %` : ""}`, "now"] },
     { code: "MAP 101", href: "pays.html", dest: "Pays du monde", long: "Tape les pays d'un continent contre la montre, retrouve-les sur la carte avec « Où est… ? », ou joue aux capitales.", sub: "Noms, « Où est… ? », capitales", dur: "2-10 min", d: due(["loc:", "cap:"]) },
     { code: "FRA 102", href: "france.html", dest: "Départements et régions", long: "La carte de France : tape le nom ou le numéro d'un département, ou clique dessus.", sub: "La carte de France", dur: "2-10 min", d: due(["fr:"]) },
     { code: "CIV 201", href: "civique.html", dest: "Examen civique", long: "Le QCM de la naturalisation au vrai format : connaissances et mises en situation, 80 % pour réussir.", sub: "Naturalisation, vrai format", dur: "10-45 min", d: due(["civ:"]), l: last("civ") },
     { code: "GEO 202", href: "geo.html", dest: "Géopolitique", long: "Organisations, routes stratégiques, conflits, économie. Chaque réponse explique pourquoi c'est important.", sub: "Comprendre le monde", dur: "5-10 min", d: due(["geo:"]), l: last("geo") },
+    { code: "POL 206", href: "politique.html", dest: "Culture politique", long: "Idées et idéologies, régimes, grands penseurs, systèmes étrangers, vocabulaire politique. Le niveau monte avec toi.", sub: "", dur: "5-10 min", d: due(["pol:"]), l: last("pol") },
     { code: "AUT 203", href: "auto.html", dest: "Automatique", long: "L'automatique dans la vraie vie : avions, fusées, voitures, médecine, grandes histoires. Le niveau monte avec toi.", sub: "", dur: "5-10 min", d: due(["auto:"]), l: last("auto") },
     { code: "ATP 205", href: "atpl.html", dest: "Aviation ATPL", long: "Le programme du pilote de ligne en 13 matières : météo, droit aérien, principes du vol… On part de zéro, le niveau monte avec toi.", sub: "", dur: "5-10 min", d: due(["atpl:"]), l: last("atpl") },
     { code: "ENG 204", href: "anglais.html", dest: "Anglais", long: "Expressions US et UK, phrasal verbs, vocabulaire soutenu, argot et faux amis. Niveau avancé.", sub: "Expressions US/UK, niveau avancé", dur: "5-10 min", d: due(["en:"]), l: last("en") },
@@ -64,14 +65,14 @@
       status: focus ? [`${focus} min aujourd'hui`, ""] : ["À faire après l\'échauffement", "due"] }
   ];
   document.getElementById("flights").innerHTML = FLIGHTS.map((f, i) => {
-    const [txt, cls] = f.status || (f.d ? [`${f.d} à réviser`, "due"] : f.l !== undefined && f.l !== null ? [`Dernier score : ${f.l} %`, ""] : ["Prêt", ""]);
+    const [txt, cls] = f.status || (f.d ? [`${f.d} à réviser`, "due"] : f.l !== undefined && f.l !== null ? [`Record : ${f.l} %`, ""] : ["Prêt", ""]);
     return `<a class="tile${f.featured ? " featured" : ""}${f.k ? " " + f.k : ""}" href="${f.href}" style="--i:${i}">
       <div class="t-top"><span class="code">${f.code}</span><span class="dur">${f.dur}</span></div>
       <h3>${f.dest}</h3>
       <p>${f.long}</p>
       <span class="status ${cls}">${txt}</span></a>`;
   }).join("");
-  const totalDue = due(["civ:", "geo:", "auto:", "atpl:", "en:", "capq:", "loc:", "cap:", "fr:"]);
+  const totalDue = due(["civ:", "geo:", "pol:", "auto:", "atpl:", "en:", "capq:", "loc:", "cap:", "fr:"]);
   document.getElementById("c-streak").textContent = streak();
   document.getElementById("c-due").textContent = totalDue;
   document.getElementById("c-focus").textContent = focus;

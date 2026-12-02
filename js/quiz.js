@@ -22,21 +22,34 @@ const bankOf = q => BANKS[q.bank];
 const isAdaptive = B => B.questions.some(q => q.d);
 const getLvl = id => Store.get("lvl:" + id, 1);
 function setLvl(id, v) { Store.set("lvl:" + id, Math.max(1, Math.min(4, Math.round(v * 100) / 100))); }
-function adaptivePick(n, pool, push) {
-  const due = srsPick(Math.ceil(n * 0.3), pool.filter(q => SRS.isDue(q.id)));
+// Les questions acquises sont exclues ; une question déjà réussie mais pas encore à l'échéance
+// ne passe qu'après toutes les autres (elle ne revient pas avant son délai s'il reste du choix).
+function adaptivePick(n, pool, push, fill = false) {
+  if (!pool.length) return [];
+  const free = pool.filter(q => !SRS.isAcquired(q.id));
+  const due = srsPick(Math.ceil(n * 0.3), free.filter(q => SRS.isDue(q.id)));
   const lvl = getLvl(pool[0].bank), target = Math.min(4.4, lvl + push);
-  const rest = pool.filter(q => !due.includes(q))
-    .map(q => [Math.abs((q.d || 2) - target) + (SRS.get(q.id) ? 0.7 : 0) + Math.random() * 0.6, q])
+  const rest = free.filter(q => !due.includes(q))
+    .map(q => [Math.abs((q.d || 2) - target) + (SRS.get(q.id) ? 10 : 0) + Math.random() * 0.6, q])
     .sort((a, b) => a[0] - b[0]).map(p => p[1]);
-  return due.concat(rest.slice(0, n - due.length));
+  const out = due.concat(rest.slice(0, n - due.length));
+  if (fill && out.length < n) out.push(...srsPick(n - out.length, pool.filter(q => SRS.isAcquired(q.id)), undefined, undefined, true));
+  return out;
 }
-const pickFrom = (n, pool, push = 0.5) => isAdaptive({ questions: pool }) ? adaptivePick(n, pool, push) : srsPick(n, pool);
+const pickFrom = (n, pool, push = 0.5, fill = false) => isAdaptive({ questions: pool }) ? adaptivePick(n, pool, push, fill) : srsPick(n, pool, undefined, undefined, fill);
+const freeCount = pool => pool.filter(q => !SRS.isAcquired(q.id)).length;
+const acquiredOf = pool => pool.filter(q => SRS.isAcquired(q.id));
+const modeSize = m => m.n ?? ((m.know || 0) + (m.sit || 0));
 let MAIN = CFG.bank ? BANKS[CFG.bank] : null;
 
 function modesWithReview() {
   const pool = (CFG.themeFilter ? poolOf() : MAIN.questions).map(q => q.id);
   const due = SRS.dueCount(pool);
-  return CFG.modes.concat([{ key: "revue", label: "À réviser aujourd'hui", sub: due ? `${due} question${due > 1 ? "s" : ""} qui reviennent (erreurs et rappels)` : "Rien à réviser pour l'instant", n: Math.min(30, due), time: 900, due }]);
+  const acq = acquiredOf(CFG.themeFilter ? poolOf() : MAIN.questions).length;
+  return CFG.modes.concat([
+    { key: "revue", label: "À réviser aujourd'hui", sub: due ? `${due} question${due > 1 ? "s" : ""} qui reviennent (erreurs et rappels)` : "Rien à réviser pour l'instant", n: Math.min(30, due), time: 900, due },
+    { key: "acquises", label: "Revoir mes acquises", sub: acq ? `${acq} question${acq > 1 ? "s" : ""} que tu sais déjà (les plus anciennes d'abord), pour te tester avant un examen` : "Aucune question acquise pour l'instant", n: Math.min(20, acq), time: 600, acq }
+  ]);
 }
 
 // Filtre par matière (ATPL)
@@ -55,12 +68,18 @@ function buildFilter() {
 function buildSetup() {
   buildFilter();
   const box = $("modes"); box.innerHTML = "";
+  const free = freeCount(CFG.themeFilter ? poolOf() : MAIN.questions);
   modesWithReview().forEach(m => {
     const b = document.createElement("button");
     b.className = "choice" + (m.key === "revue" && m.due ? " hot" : "");
     b.innerHTML = `<b></b><span></span>`;
-    b.children[0].textContent = m.label; b.children[1].textContent = m.sub;
+    const rec = m.key === "revue" || m.key === "acquises" ? null : Rec.bestMode(CFG.bank, m.key);
+    b.children[0].textContent = m.label;
+    b.children[1].textContent = m.sub + (rec !== null ? ` · record ${rec} %` : "");
     if (m.key === "revue" && !m.due) b.disabled = true;
+    if (m.key === "acquises" && !m.acq) b.disabled = true;
+    // banque (ou matière) entièrement maîtrisée : les modes normaux n'ont plus rien à proposer
+    if (m.key !== "revue" && m.key !== "acquises" && m.sit === undefined && !free) { b.disabled = true; b.children[1].textContent = "Tout est acquis ici 🎉"; }
     b.onclick = () => start(m);
     box.appendChild(b);
   });
@@ -71,11 +90,14 @@ function buildSetup() {
     const s = st[t]; if (!s) return;
     const pct = s.n ? Math.round(100 * s.ok / s.n) : null;
     if (pct !== null && s.n >= 3 && (!weakest || pct < weakest.pct)) weakest = { t, pct };
-    rows.push(`<div class="srow"><span class="sname">${MAIN.themes[t]}</span><span class="sbar"><i style="width:${pct ?? 0}%;background:${pct === null ? "transparent" : pct >= 80 ? "var(--ok)" : pct >= 60 ? "var(--sig)" : "var(--ko)"}"></i></span><span class="spct">${pct === null ? "—" : pct + " %"}</span><span class="sseen">${s.seen}/${s.total} vues</span></div>`);
+    rows.push(`<div class="srow"><span class="sname">${MAIN.themes[t]}</span><span class="sbar"><i style="width:${pct ?? 0}%;background:${pct === null ? "transparent" : pct >= 80 ? "var(--ok)" : pct >= 60 ? "var(--sig)" : "var(--ko)"}"></i></span><span class="spct">${pct === null ? "—" : pct + " %"}</span><span class="sseen">${s.acq}/${s.total} acquises</span></div>`);
   });
+  const allQ = MAIN.questions, acqAll = acquiredOf(allQ).length;
+  const recAll = Rec.best(CFG.bank);
   const hist = Store.get(CFG.bank + ":hist", []);
   const lvlHtml = isAdaptive(MAIN) ? (() => { const l = getLvl(MAIN.id); return `<div class="level"><span>Ton niveau</span><b>${l.toFixed(1).replace(".", ",")}</b><span class="of">/ 4</span><div class="lbar"><i style="width:${(l - 1) / 3 * 100}%"></i></div><p class="muted small">Il monte quand tu réussis. Les questions sont toujours choisies un peu au-dessus de ton niveau.</p></div>`; })() : "";
-  $("stats").innerHTML = `${lvlHtml}<h3>Ta progression</h3>${rows.join("")}
+  $("stats").innerHTML = `${lvlHtml}${acqAll === allQ.length ? `<p class="mastered">Banque maîtrisée 🎉 Les ${allQ.length} questions sont acquises. Tu peux encore les revoir avec « Revoir mes acquises ».</p>` : ""}<h3>Ta progression</h3>
+    <p class="muted small" style="margin:0 0 6px"><b>${acqAll}/${allQ.length}</b> questions acquises (${SRS_ACQ} bonnes réponses d'affilée : elles ne reviennent plus).${recAll !== null ? ` Record depuis le début : <b>${recAll} %</b>.` : ""}</p>${rows.join("")}
     <p class="muted small" style="margin:10px 0 0">${weakest ? `Point faible : <b>${MAIN.themes[weakest.t]}</b> (${weakest.pct} %). ` : ""}${hist.length ? `Derniers scores : ${hist.slice(-6).map(h => h.p + " %").join(", ")}.` : "Fais une première session pour voir tes statistiques."}</p>`;
 }
 
@@ -83,18 +105,35 @@ let Q = null;
 function start(mode) {
   let list;
   if (CFG.mix) {
+    // chaque banque donne sa part ; si une banque n'a plus assez de questions non acquises,
+    // les autres banques compensent ; en dernier recours, on complète avec des acquises
     list = [];
-    CFG.mix.forEach(m => { if (BANKS[m.bank]) list.push(...pickFrom(m.n, BANKS[m.bank].questions)); });
+    const mix = CFG.mix.filter(m => BANKS[m.bank]), want = mix.reduce((a, m) => a + m.n, 0);
+    let missing = 0;
+    mix.forEach(m => { const got = pickFrom(m.n, BANKS[m.bank].questions); list.push(...got); missing += m.n - got.length; });
+    for (let guard = 0; missing > 0 && guard < 5; guard++)
+      for (const m of shuffle(mix)) {
+        if (!missing) break;
+        const extra = pickFrom(1, BANKS[m.bank].questions.filter(q => !list.includes(q)));
+        if (extra.length) { list.push(extra[0]); missing--; }
+      }
+    if (list.length < want) mix.forEach(m => { if (list.length < want) list.push(...pickFrom(1, BANKS[m.bank].questions.filter(q => !list.includes(q)), 0.5, true)); });
     list = shuffle(list);
+  } else if (mode.key === "acquises") {
+    const pool = acquiredOf(CFG.themeFilter ? poolOf() : MAIN.questions)
+      .sort((a, b) => (SRS.get(a.id).last || 0) - (SRS.get(b.id).last || 0));
+    list = shuffle(pool.slice(0, mode.n));
   } else if (mode.key === "revue") {
     list = shuffle(srsPick(mode.n, (CFG.themeFilter ? poolOf() : MAIN.questions).filter(q => SRS.isDue(q.id))));
   } else if (mode.sit !== undefined) {
-    list = shuffle(srsPick(mode.know, MAIN.questions.filter(q => !q.s))).concat(shuffle(srsPick(mode.sit, MAIN.questions.filter(q => q.s))));
+    // format d'examen : on garde toujours le bon nombre de questions (les acquises complètent si besoin)
+    list = shuffle(srsPick(mode.know, MAIN.questions.filter(q => !q.s), undefined, undefined, true)).concat(shuffle(srsPick(mode.sit, MAIN.questions.filter(q => q.s), undefined, undefined, true)));
   } else {
     const pool = CFG.themeFilter ? poolOf() : MAIN.questions;
     list = shuffle(pickFrom(Math.min(mode.n, pool.length), pool, mode.push ?? 0.5));
   }
-  Q = { mode, list, lvl0: MAIN && isAdaptive(MAIN) ? getLvl(MAIN.id) : null, i: 0, good: 0, answers: [], t0: performance.now(), over: false, best: bestOf() };
+  if (!list.length) { buildSetup(); return; }
+  Q = { mode, list, lvl0: MAIN && isAdaptive(MAIN) ? getLvl(MAIN.id) : null, i: 0, good: 0, answers: [], t0: performance.now(), over: false, best: bestOf(mode) };
   $("setup").classList.add("hidden"); $("end").classList.add("hidden"); $("quiz").classList.remove("hidden");
   Q.timer = setInterval(tick, 250);
   show();
@@ -107,12 +146,15 @@ function tick() {
   if (left <= 0) finish();
 }
 
-// Record personnel affiché pendant la partie (défi du jour et quiz)
-function bestOf() { const h = Store.get((CFG.bank || "defi") + ":hist", []); return h.length ? Math.max(...h.map(x => x.p)) : null; }
+// Record personnel (depuis le début, pour ce mode) affiché pendant la partie
+const recKey = () => CFG.bank || "defi";
+const countsForRecord = mode => mode.key !== "revue" && mode.key !== "acquises";
+function bestOf(mode) { return countsForRecord(mode) ? Rec.bestMode(recKey(), mode.key) : null; }
 function showBest() {
   const el = document.getElementById("qbest"); if (!el) return;
   const now = Math.round(100 * Q.good / Q.list.length);
-  if (Q.best === null) el.innerHTML = `<small>Record</small>à établir`;
+  if (!countsForRecord(Q.mode)) el.innerHTML = `<small>Record</small>—`;
+  else if (Q.best === null) el.innerHTML = `<small>Record</small>à établir`;
   else if (now > Q.best) { el.innerHTML = `<small>Record</small>battu !`; el.classList.add("beat"); }
   else { el.innerHTML = `<small>Record</small>${Q.best} %`; el.classList.remove("beat"); }
 }
@@ -155,7 +197,11 @@ function answer(btn, choice) {
   ex.appendChild(document.createTextNode(q.e));
   if (q.src) { const s = document.createElement("div"); s.className = "when"; s.textContent = "Source : manuel Oxford ATPL " + q.src; ex.appendChild(s); }
   const nxt = document.createElement("div"); nxt.className = "when";
-  nxt.textContent = ok ? `Elle reviendra dans ${SRS_DAYS[e.b]} jour${SRS_DAYS[e.b] > 1 ? "s" : ""}.` : "Elle reviendra dans tes révisions du jour.";
+  const left = SRS_ACQ - e.b;
+  nxt.textContent = !ok ? "Elle reviendra dans tes révisions du jour."
+    : e.b === SRS_ACQ ? `Acquise : ${SRS_ACQ} bonnes réponses d'affilée, elle ne reviendra plus.`
+    : e.b > SRS_ACQ ? "Toujours acquise."
+    : `Elle reviendra dans ${SRS_DAYS[e.b]} jour${SRS_DAYS[e.b] > 1 ? "s" : ""}. Encore ${left} bonne${left > 1 ? "s" : ""} réponse${left > 1 ? "s" : ""} d'affilée pour l'acquérir.`;
   ex.appendChild(nxt);
   $("qscore").innerHTML = `<small>Bonnes</small>${Q.good}`; showBest();
   $("next").textContent = Q.i + 1 < Q.list.length ? "Question suivante" : "Voir mon résultat";
@@ -178,7 +224,13 @@ function finish() {
   const pct = Math.round(100 * Q.good / total);
   const pass = CFG.pass, passed = pass ? Q.good / total >= pass : null;
   const hk = (CFG.bank || "defi") + ":hist";
-  if (Q.mode.key !== "revue") { const h = Store.get(hk, []); h.push({ p: pct, d: today() }); Store.set(hk, h.slice(-30)); }
+  // le record ne compte que pour une session complète (pas en révision, pas s'il manquait des questions)
+  const full = CFG.mix ? total >= CFG.mix.reduce((a, m) => a + (BANKS[m.bank] ? m.n : 0), 0) : total >= modeSize(Q.mode);
+  let newRec = false;
+  if (countsForRecord(Q.mode)) {
+    const h = Store.get(hk, []); h.push({ p: pct, d: today(), m: Q.mode.key }); Store.set(hk, h.slice(-30));
+    if (full) newRec = Rec.save(recKey(), Q.mode.key, pct);
+  }
   if (CFG.mix) Store.set("defi:" + today(), pct);
   markPlayed();
 
@@ -195,7 +247,7 @@ function finish() {
   const E = $("end");
   E.innerHTML = `<div class="qcard">
     <h2 style="margin:0 0 4px">${title}</h2>
-    <div class="row"><span class="big">${pct} %</span><span class="muted">${Q.good}/${total} bonnes réponses${pass ? ` (il en faut ${Math.ceil(pass * total)})` : ""}, en ${fmtTime(used)}</span></div>
+    <div class="row"><span class="big">${pct} %</span><span class="muted">${Q.good}/${total} bonnes réponses${pass ? ` (il en faut ${Math.ceil(pass * total)})` : ""}, en ${fmtTime(used)}${newRec ? " · <b class='okc'>nouveau record</b>" : ""}</span></div>
     ${Q.lvl0 !== null && Q.lvl0 !== undefined ? `<p style="margin:8px 0 0">Ton niveau : <b>${Q.lvl0.toFixed(1).replace(".", ",")}</b> → <b style="color:var(--sig)">${getLvl(MAIN.id).toFixed(1).replace(".", ",")}</b> / 4</p>` : ""}
     <div class="target-line"><i style="width:${pct}%;background:${color}"></i>${pass ? `<b style="left:${pass * 100}%"></b>` : ""}</div>
     ${pass ? `<p class="muted small" style="margin:4px 0 0">Le trait blanc marque le seuil de réussite.${unanswered ? ` ${unanswered} question(s) sans réponse sont comptées fausses, comme à l'examen.` : ""}</p>` : ""}
